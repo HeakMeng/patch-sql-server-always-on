@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SQL Server 2019 Standard Edition – Patch Roadmap</title>
+  <style>
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      background: #1e272e;
+      color: #f5f6fa;
+      padding: 40px;
+      font-size: 17px;
+      line-height: 1.7;
+    }
+    h1 {
+      font-size: 34px;
+      color: #00a8ff;
+      border-bottom: 4px solid #0097e6;
+      padding-bottom: 12px;
+      margin-bottom: 35px;
+    }
+    h2 {
+      font-size: 24px;
+      color: #fbc531;
+      margin-top: 35px;
+      margin-bottom: 20px;
+      text-transform: uppercase;
+    }
+    .section {
+      background: #2f3640;
+      border-radius: 10px;
+      padding: 25px;
+      margin-bottom: 35px;
+      border: 1px solid #718093;
+    }
+    ul {
+      margin: 15px 0 20px 25px;
+    }
+    li {
+      margin-bottom: 12px;
+    }
+    code, pre {
+      background: #353b48;
+      color: #f5f6fa;
+      padding: 10px 14px;
+      border-radius: 6px;
+      display: block;
+      margin: 14px 0;
+      font-family: Consolas, monospace;
+      font-size: 15px;
+      overflow-x: auto;
+    }
+    .highlight {
+      background: #273c75;
+      border-left: 5px solid #4cd137;
+      padding: 14px;
+      border-radius: 6px;
+      margin: 18px 0;
+      font-weight: 500;
+    }
+    .warning {
+      background: #e84118;
+      color: #fff;
+      padding: 14px;
+      border-radius: 6px;
+      margin: 18px 0;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+
+<h1>🛠️ SQL Server 2019 Standard Edition – Patch Roadmap</h1>
+<p>This roadmap details the <strong>patching workflow</strong> for <strong>SQL Server 2019 Standard Edition</strong> using update <strong>KB5046859</strong>, targeting build <strong>15.0.2130.3</strong>. It covers pre-checks, installation, post-validation (with SQL commands), rollback, and Always On Availability Group specifics.</p>
+
+<div class="section">
+  <h2>🧭 1. Pre-Activity (Preparation)</h2>
+  <ul>
+    <li>Backup all <strong>user</strong> and <strong>system databases</strong>:
+      <pre>BACKUP DATABASE [DBNAME] TO DISK='D:\Backup\DBNAME.bak';</pre>
+    </li>
+    <li>Export configuration:
+      <pre>EXEC sp_configure;</pre>
+      <pre>SELECT * FROM msdb.dbo.sysjobs;</pre>
+    </li>
+    <li>Create <strong>VM snapshot</strong> (or system backup).</li>
+    <li>Check SQL Server version:
+      <pre>SELECT @@VERSION;</pre>
+    </li>
+    <li>Check compatibility level:
+      <pre>SELECT name, compatibility_level FROM sys.databases WHERE name NOT IN ('tempdb');</pre>
+    </li>
+    <li>Check Availability Group health:
+      <pre>
+SELECT db.name, drs.synchronization_state_desc, drs.synchronization_health_desc
+FROM sys.dm_hadr_database_replica_states drs
+JOIN sys.databases db ON db.database_id = drs.database_id;
+      </pre>
+    </li>
+    <li>Notify stakeholders and ensure downtime approval.</li>
+  </ul>
+</div>
+
+<div class="section">
+  <h2>🔧 2. Patch Installation</h2>
+  <ul>
+    <li>If Always On AG is enabled:
+      <ul>
+        <li>Switch replica(s) to <strong>asynchronous commit</strong>:</li>
+        <pre>ALTER AVAILABILITY GROUP [AGName] MODIFY REPLICA ON 'ReplicaName' WITH (AVAILABILITY_MODE = ASYNCHRONOUS_COMMIT);</pre>
+        <li>Perform a planned failover to patch secondary first.</li>
+      </ul>
+    </li>
+    <li>Stop SQL Server Agent:
+      <pre>net stop SQLSERVERAGENT</pre>
+    </li>
+    <li>Run patch installer:
+      <pre>SQLServer2019-KB5046859-x64.exe</pre>
+    </li>
+    <li>Restart SQL services (and server if required):
+      <pre>net stop MSSQLSERVER & net start MSSQLSERVER</pre>
+    </li>
+    <li>Validate new version:
+      <pre>SELECT @@VERSION;</pre>
+    </li>
+  </ul>
+</div>
+
+<div class="section">
+  <h2>✅ 3. Post-Patching Validation</h2>
+  <ul>
+    <li>Confirm SQL Server version:
+      <pre>SELECT @@VERSION;</pre>
+    </li>
+    <li>Check database accessibility:
+      <pre>SELECT name, state_desc FROM sys.databases;</pre>
+    </li>
+    <li>Validate application connectivity:
+      <pre>sqlcmd -S ServerName -d DBName -Q "SELECT 1"</pre>
+    </li>
+    <li>Run mission-critical queries (baseline test):
+      <pre>EXEC usp_CheckCriticalTransactions;</pre>
+    </li>
+    <li>Review SQL logs:
+      <pre>EXEC xp_readerrorlog;</pre>
+      Review Windows logs via Event Viewer.
+    </li>
+    <li>Check AG sync:
+      <pre>
+SELECT ag.name, ar.replica_server_name, drs.synchronization_health_desc
+FROM sys.dm_hadr_database_replica_states drs
+JOIN sys.availability_replicas ar ON drs.replica_id = ar.replica_id
+JOIN sys.availability_groups ag ON ag.group_id = ar.group_id;
+      </pre>
+    </li>
+    <li>Verify SQL Agent jobs:
+      <pre>EXEC msdb.dbo.sp_help_job @job_name = 'JobName';</pre>
+    </li>
+    <li>Document patch success with change ID and timestamp.</li>
+  </ul>
+  <div class="highlight">📊 Compare performance (before vs after) using PerfMon, Extended Events, or custom DMV queries.</div>
+</div>
+
+<div class="section">
+  <h2>🧯 4. Rollback Plan</h2>
+  <ul>
+    <li>Stop SQL Server services:
+      <pre>net stop MSSQLSERVER</pre>
+    </li>
+    <li>Revert VM snapshot (preferred).</li>
+    <li>If no snapshot → restore system DBs:
+      <pre>RESTORE DATABASE master FROM DISK='D:\Backup\master.bak' WITH REPLACE;</pre>
+    </li>
+    <li>Restore user databases if needed.</li>
+    <li>Restart services and validate:
+      <pre>net start MSSQLSERVER</pre>
+    </li>
+    <li>Check AG sync and app connectivity again.</li>
+  </ul>
+  <div class="warning">⚠ Rollback only if patch causes severe issues (crashes, DB inaccessible, AG failure).</div>
+</div>
+
+</body>
+</html>
